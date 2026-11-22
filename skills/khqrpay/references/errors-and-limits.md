@@ -29,7 +29,7 @@ Every `/v1` response from KHQRPay is JSON, including `404 not_found` for an unkn
 | `idempotency_conflict` | 400 | Idempotency-Key reused within 24 h with different requested or settlement details, or a different reference_id |
 | `invalid_status` | 400 | Unknown status in the list filter |
 | `invalid_cursor` | 400 | The list cursor is malformed. Send next_cursor back exactly as you got it |
-| `payment_link_disabled` | 400 | The store’s live payments are paused, ABA disabled the payment link or its KHQR, or the link’s currency changed in ABA since you connected it, or its QRs now pay a different ABA account from the one KHQRPay learned for it (connect it again in Store settings) |
+| `payment_link_disabled` | 400 | The store’s live payments are paused, ABA disabled the payment link or its KHQR, or the link’s currency changed in ABA since you connected it, its QRs now pay a different ABA account from the one KHQRPay learned for it (connect it again in Store settings), or the link was made in ABA with a fixed amount (connect one with no amount set) |
 | `invalid_khqr` | 400 | The QR image endpoint got a malformed payload or a bad CRC |
 | `account_blocked` | 403 | Account access is suspended; contact support |
 | `account_held` | 403 | New live payments are on hold for up to 24 hours after unusual activity (such as an API key blocked for excess traffic) from an account with no paid payment yet. Test mode, reads and checkouts already open keep working. The message says when it ends; contact support |
