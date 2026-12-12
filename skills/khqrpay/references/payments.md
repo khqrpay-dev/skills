@@ -4,6 +4,8 @@ To take a KHQR payment, send `POST /v1/payments` from your server with an `amoun
 
 A payment is one KHQR for one amount, priced in dollars or riel. Read it back with `GET /v1/payments/:id`, or list a store’s payments with `GET /v1/payments`.
 
+Save each returned payment `id` against the order and checkout attempt on your server. A customer can try again with the same `reference_id`. Match the exact payment, total and currency before fulfilling once. Review a second paid attempt manually.
+
 ## Create a payment
 
 `POST /v1/payments` returns `201 Created` with the [payment object](https://khqrpay.dev/docs/payments#object), or `200` when an idempotency key replays an earlier request.

@@ -29,7 +29,7 @@ Every `/v1` response from KHQRPay is JSON, including `404 not_found` for an unkn
 | `idempotency_conflict` | 400 | Idempotency-Key reused within 24 h with different requested or settlement details, or a different reference_id |
 | `invalid_status` | 400 | Unknown status in the list filter |
 | `invalid_cursor` | 400 | The list cursor is malformed. Send next_cursor back exactly as you got it |
-| `payment_link_disabled` | 400 | The store’s live payments are paused, ABA disabled the payment link or its KHQR, or the link’s currency changed in ABA since you connected it, its QRs now pay a different ABA account from the one KHQRPay learned for it (connect it again in Store settings), or the link was made in ABA with a fixed amount (connect one with no amount set) |
+| `payment_link_disabled` | 400 | The store’s live payments are paused, ABA disabled the payment link or its KHQR, or the link’s currency changed in ABA since you connected it, the QR’s ABA receiving account changed or could not be verified (connect it again in Store settings), or the link was made in ABA with a fixed amount (connect one with no amount set) |
 | `invalid_khqr` | 400 | The QR image endpoint got a malformed payload or a bad CRC |
 | `account_blocked` | 403 | Account access is suspended; contact support |
 | `account_held` | 403 | New live payments are on hold for up to 24 hours after unusual activity (such as an API key blocked for excess traffic) from an account with no paid payment yet. Test mode, reads and checkouts already open keep working. The message says when it ends; contact support |
@@ -131,6 +131,8 @@ Only **paid live** payments count toward your plan, over 30-day periods. Open li
 
 `GET /v1/usage` returns your plan quota, which every live create is checked against. The quota belongs to your account, so every store and every key sees the same figures.
 
+If Starter runs out during a sale, renew Starter for 30 days in *Billing*. Once approved, it adds 1,000 payments to your `limit` and 30 days to your end date. Your `used` count stays the same. Check `remaining` again before reopening checkout.
+
 **cURL**
 
 ```bash
@@ -167,7 +169,7 @@ curl https://khqrpay.dev/v1/usage \
 - **Payment-link QRs** count open payment-link QRs as well, so visitors opening your links can’t stop your own API and dashboard creates.
 - **Free, per ABA account:** Free transactions are also counted per ABA account each calendar month (Cambodia time), apart from your own 30-day period. The account is the one a link’s QRs pay into, so every payment link of one ABA account, in any Free account, shares those 100. Your own open live QRs on it count against them too, the same ones as above.
 - **When the ABA account’s month is used:** live creates return `402 quota_exceeded` until the 1st of the next month, even while `remaining` is above 0 and even if yours is the only account using it.
-- **A link that pays another ABA account:** on every plan, a live QR that would pay a different ABA account from the one KHQRPay learned for the store’s link is refused before it’s saved, with `400 payment_link_disabled`, and the store’s Telegram group is told. Connect the link again in Store settings if the account really changed. If ABA gives KHQRPay no QR to check at that moment, the refusal stays: wait a few minutes, then connect it again.
+- **ABA receiving account.** On every plan, KHQRPay rejects a new live QR if the recipient is unreadable or differs from the saved account. The API returns `400 payment_link_disabled` before saving the payment. Check the recipient in ABA. If you changed it intentionally, sign in again and reconnect the link in Store settings. An unreadable QR cannot clear the warning.
 
 ### Plans and periods
 

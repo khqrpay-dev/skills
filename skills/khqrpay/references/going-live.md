@@ -5,7 +5,13 @@
 3. Make a real $0.01 payment from end to end before you open to customers. On Free, this first real payment also lifts a new account’s lower daily limit of unpaid live QRs.
 
 - **Pausing.** Pausing the store in *Store settings* stops live payments only: live creates return `400 payment_link_disabled` (“The store’s payments are paused. Turn them back on in Store settings.”). Test payments keep working.
-- **A link that pays another account.** If the link’s QRs start paying a different ABA account from the one it was connected with, live creates stop the same way, with “The connected payment link now pays a different ABA account. Check the link, then connect it again in Store settings.” If ABA gives KHQRPay no QR when you connect it again, KHQRPay can’t check which ABA account the link pays, so the warning stays: wait a few minutes, then connect the link again. Test payments keep working.
+- **Checking the ABA recipient.** Every new live QR must identify the receiving account. If it is unreadable or differs from the saved account, KHQRPay refuses the QR with `400 payment_link_disabled`. A matching QR clears the warning. If you intentionally changed accounts, check the recipient in ABA, then sign in again and reconnect the link in *Store settings*. The warning stays if the account still can’t be verified. Test payments keep working.
 - **The ABA rail.** KHQRPay drives your ABA payment link through ABA’s own web checkout, not an official API, and ABA can change it at any time. On 22 Oct 2026 ABA moved that checkout API from pwapp.ababank.com to link.payway.com.kh/api and renamed variables in the link page; KHQRPay was updated the same night. If live creates fail with `payment_provider_error`, retry with the same Idempotency-Key, and contact support if it continues.
+
+From the account menu, open *Security* to review the last 90 days of security activity. End an unfamiliar session or sign out all other sessions. Sign in again if asked before copying a live webhook signing secret or changing the ABA recipient.
+
+In *Store settings → Store access*, invite someone to one store. A *Client* can view live payments and manage payment links. *Finance* can view live payments and export up to 20,000 of the newest payments for a selected month in Phnom Penh time. Neither role can access owner secrets, billing or *Payment health*.
+
+For live issues, owners can check *Payments → Payment health*. The [status page](https://khqrpay.dev/status) shows shared service issues. Check your ABA records to confirm an individual transfer.
 
 For AI tools: every docs page is listed in [llms.txt](https://khqrpay.dev/llms.txt).

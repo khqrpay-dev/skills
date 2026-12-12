@@ -122,10 +122,14 @@ app.post("/webhooks/khqrpay", express.raw({ type: "application/json", limit: "5m
   if (event.test === true || event.livemode !== true) return res.sendStatus(200);
 
   if (event.type === "payment.completed") {
-    // Paid. Also when data.payment.late is true: the bank approved after payment.expired.
-    // Every retry and every endpoint repeats event.id, so store it under a unique key
-    // and fulfil the order in a background job, not in this request.
-    await saveEventOnce(event.id, event.data.payment);
+    // Commit the unique event ID and payment together before returning 2xx.
+    // A worker locks the order, checks payment ID, paid status, total and currency,
+    // then fulfils once or flags a mismatch or closed order for review.
+    try {
+      await saveEventOnce(event.id, event.data.payment);
+    } catch {
+      return res.sendStatus(503);
+    }
   }
   // payment.expired isn't always final: don't cancel anything you can't undo.
   res.sendStatus(200); // within 10 seconds
@@ -163,10 +167,14 @@ export async function POST(req: Request) {
   if (event.test === true || event.livemode !== true) return new Response("ok");
 
   if (event.type === "payment.completed") {
-    // Paid. Also when data.payment.late is true: the bank approved after payment.expired.
-    // Every retry and every endpoint repeats event.id, so store it under a unique key
-    // and fulfil the order in a background job, not in this request.
-    await saveEventOnce(event.id, event.data.payment);
+    // Commit the unique event ID and payment together before returning 2xx.
+    // A worker locks the order, checks payment ID, paid status, total and currency,
+    // then fulfils once or flags a mismatch or closed order for review.
+    try {
+      await saveEventOnce(event.id, event.data.payment);
+    } catch {
+      return new Response("Retry later", { status: 503 });
+    }
   }
   // payment.expired isn't always final: don't cancel anything you can't undo.
   return new Response("ok"); // within 10 seconds
@@ -186,7 +194,6 @@ export async function POST(req: Request) {
 
 namespace App\Http\Controllers;
 
-use App\Jobs\FulfilOrder;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
@@ -207,13 +214,13 @@ class KhqrPayWebhookController extends Controller
         }
 
         if ($event['type'] === 'payment.completed') {
-            // Paid. Also when data.payment.late is true: the bank approved after payment.expired.
-            // Every retry and every endpoint repeats the event id; the primary key drops copies.
-            DB::transaction(function () use ($event) {
-                if (DB::table('khqrpay_events')->insertOrIgnore(['id' => $event['id']]) === 1) {
-                    FulfilOrder::dispatch($event['data']['payment']); // queued, not in this request
-                }
-            });
+            // The inbox has a primary key on id and a JSON payment column.
+            // One atomic write. A duplicate keeps the original payment and work state.
+            DB::table('khqrpay_events')->upsert([
+                ['id' => $event['id'], 'payment' => json_encode($event['data']['payment'], JSON_THROW_ON_ERROR)],
+            ], ['id'], ['id']);
+            // A worker locks the order, checks payment ID, paid status, total and currency,
+            // then fulfils once or flags a mismatch or closed order for review.
         }
         // payment.expired isn't always final: don't cancel anything you can't undo.
 
@@ -270,7 +277,7 @@ def verify_khqrpay(raw: bytes, header: str, secret: str, tolerance: int = 300) -
 @app.post("/webhooks/khqrpay")
 def khqrpay_webhook():
     raw = request.get_data()  # the exact body: verify before parsing
-    if not verify_khqrpay(raw, request.headers.get("X-KHQRPay-Signature", ""), os.environ["KHQRPAY_WEBHOOK_SECRET"]):
+    if not verify_khqrpay(raw, request.headers.get("X-KHQRPay-Signature", ""), os.environ.get("KHQRPAY_WEBHOOK_SECRET", "")):
         return "Invalid signature", 400
     event = json.loads(raw)
 
@@ -279,9 +286,9 @@ def khqrpay_webhook():
         return "ok", 200
 
     if event["type"] == "payment.completed":
-        # Paid. Also when data.payment.late is true: the bank approved after payment.expired.
-        # Every retry and every endpoint repeats event["id"], so store it under a unique key
-        # and fulfil the order in a background job, not in this request.
+        # Commit the unique event ID and payment together before returning 2xx.
+        # A worker locks the order, checks payment ID, paid status, total and currency,
+        # then fulfils once or flags a mismatch or closed order for review.
         save_event_once(event["id"], event["data"]["payment"])
 
     # payment.expired isn't always final: don't cancel anything you can't undo.

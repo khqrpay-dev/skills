@@ -6,7 +6,7 @@ Endpoint URLs must use https and resolve to public internet addresses. We refuse
 
 | Event | When |
 | --- | --- |
-| `payment.completed` | The payment is paid, including late approvals (late: true). Fulfil the order here |
+| `payment.completed` | The bank approved the payment, including late approvals (`late: true`). Match it to the order before fulfilment |
 | `payment.scanned` | The customer scanned the QR. Not paid yet. expires_at is now at least 2 minutes after the scan, so read it again |
 | `payment.expired` | Not paid in time, which includes a declined or cancelled payment. Usually final, but see Late payments |
 | `payment.failed` | Rare: we had to stop checking the payment because of an error on our side, or you simulated failed in test mode. Never sent for a decline |
@@ -80,7 +80,9 @@ If your site is behind Cloudflare or another firewall, its country block, bot pr
 
 `X-KHQRPay-Signature` is `t=<unix seconds>,v1=<hex>`, where v1 is the HMAC-SHA256 of `` `${t}.${rawBody}` `` keyed with the endpoint’s whole signing secret as UTF-8 text, `whsec_` included. Secrets are `whsec_` followed by base64url characters, so they can contain `-` and `_`: use the string as it is, and don’t strip the prefix or base64-decode it. Verify the raw body before you parse it, compare in constant time, and reject timestamps more than 5 minutes away from your clock.
 
-Each handler below returns 400 for a missing or bad signature, acknowledges test events without fulfilling them, deduplicates on the event id and fulfils only on `payment.completed`. `saveEventOnce` is your code: insert the event id into a table with a unique key (`INSERT … ON CONFLICT DO NOTHING`) and fulfil new rows in a background job, as the Laravel tab does with `insertOrIgnore`. Make fulfilment idempotent per order too.
+These handlers return 400 for a bad signature and skip test events. Implement `saveEventOnce` by committing the unique event ID and payment data together before answering 2xx. A duplicate already saved can receive 2xx. Make the save function throw if storage fails. Return 5xx so a live delivery can retry.
+
+Process saved `payment.completed` events in a background job. Lock the order and check the stored payment ID, `paid` status and order total. Compare `requested_amount` and `requested_currency` for a converted payment, otherwise `amount` and `currency`. Fulfil once per order. Review missing or mismatched orders, a second payment, and cancelled, refunded or held orders manually.
 
 **Node.js (Express)**
 
@@ -116,10 +118,14 @@ app.post("/webhooks/khqrpay", express.raw({ type: "application/json", limit: "5m
   if (event.test === true || event.livemode !== true) return res.sendStatus(200);
 
   if (event.type === "payment.completed") {
-    // Paid. Also when data.payment.late is true: the bank approved after payment.expired.
-    // Every retry and every endpoint repeats event.id, so store it under a unique key
-    // and fulfil the order in a background job, not in this request.
-    await saveEventOnce(event.id, event.data.payment);
+    // Commit the unique event ID and payment together before returning 2xx.
+    // A worker locks the order, checks payment ID, paid status, total and currency,
+    // then fulfils once or flags a mismatch or closed order for review.
+    try {
+      await saveEventOnce(event.id, event.data.payment);
+    } catch {
+      return res.sendStatus(503);
+    }
   }
   // payment.expired isn't always final: don't cancel anything you can't undo.
   res.sendStatus(200); // within 10 seconds
@@ -157,10 +163,14 @@ export async function POST(req: Request) {
   if (event.test === true || event.livemode !== true) return new Response("ok");
 
   if (event.type === "payment.completed") {
-    // Paid. Also when data.payment.late is true: the bank approved after payment.expired.
-    // Every retry and every endpoint repeats event.id, so store it under a unique key
-    // and fulfil the order in a background job, not in this request.
-    await saveEventOnce(event.id, event.data.payment);
+    // Commit the unique event ID and payment together before returning 2xx.
+    // A worker locks the order, checks payment ID, paid status, total and currency,
+    // then fulfils once or flags a mismatch or closed order for review.
+    try {
+      await saveEventOnce(event.id, event.data.payment);
+    } catch {
+      return new Response("Retry later", { status: 503 });
+    }
   }
   // payment.expired isn't always final: don't cancel anything you can't undo.
   return new Response("ok"); // within 10 seconds
@@ -180,7 +190,6 @@ export async function POST(req: Request) {
 
 namespace App\Http\Controllers;
 
-use App\Jobs\FulfilOrder;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
@@ -201,13 +210,13 @@ class KhqrPayWebhookController extends Controller
         }
 
         if ($event['type'] === 'payment.completed') {
-            // Paid. Also when data.payment.late is true: the bank approved after payment.expired.
-            // Every retry and every endpoint repeats the event id; the primary key drops copies.
-            DB::transaction(function () use ($event) {
-                if (DB::table('khqrpay_events')->insertOrIgnore(['id' => $event['id']]) === 1) {
-                    FulfilOrder::dispatch($event['data']['payment']); // queued, not in this request
-                }
-            });
+            // The inbox has a primary key on id and a JSON payment column.
+            // One atomic write. A duplicate keeps the original payment and work state.
+            DB::table('khqrpay_events')->upsert([
+                ['id' => $event['id'], 'payment' => json_encode($event['data']['payment'], JSON_THROW_ON_ERROR)],
+            ], ['id'], ['id']);
+            // A worker locks the order, checks payment ID, paid status, total and currency,
+            // then fulfils once or flags a mismatch or closed order for review.
         }
         // payment.expired isn't always final: don't cancel anything you can't undo.
 
@@ -264,7 +273,7 @@ def verify_khqrpay(raw: bytes, header: str, secret: str, tolerance: int = 300) -
 @app.post("/webhooks/khqrpay")
 def khqrpay_webhook():
     raw = request.get_data()  # the exact body: verify before parsing
-    if not verify_khqrpay(raw, request.headers.get("X-KHQRPay-Signature", ""), os.environ["KHQRPAY_WEBHOOK_SECRET"]):
+    if not verify_khqrpay(raw, request.headers.get("X-KHQRPay-Signature", ""), os.environ.get("KHQRPAY_WEBHOOK_SECRET", "")):
         return "Invalid signature", 400
     event = json.loads(raw)
 
@@ -273,16 +282,16 @@ def khqrpay_webhook():
         return "ok", 200
 
     if event["type"] == "payment.completed":
-        # Paid. Also when data.payment.late is true: the bank approved after payment.expired.
-        # Every retry and every endpoint repeats event["id"], so store it under a unique key
-        # and fulfil the order in a background job, not in this request.
+        # Commit the unique event ID and payment together before returning 2xx.
+        # A worker locks the order, checks payment ID, paid status, total and currency,
+        # then fulfils once or flags a mismatch or closed order for review.
         save_event_once(event["id"], event["data"]["payment"])
 
     # payment.expired isn't always final: don't cancel anything you can't undo.
     return "ok", 200  # within 10 seconds
 ```
 
-On a staging server wired to a test endpoint, you can drop the livemode check to run your fulfilment code on simulated payments. Keep it in production.
+Require `livemode: true` in production. Only in isolated staging, require `livemode: false` for simulated orders. Always skip `test: true` events from *Send test*.
 
 ## Late payments
 
@@ -321,7 +330,7 @@ If the bank approves in that window, the payment moves from `expired` to `paid`,
 }
 ```
 
-- The money arrived: fulfil the order, even if your checkout already said the payment expired.
+- Record the late payment and run the same order checks. If the order is no longer payable, review it before shipping or issuing a refund.
 - Don’t treat `expired` as final for anything you can’t undo (cancelling the order, releasing a one-off item, refunding) until at least 70 minutes after the payment’s `expires_at`: the last late check is due up to 60 minutes after it and can run a few minutes late. Events don’t carry `expires_at` and a scan moves it, so read it with `GET /v1/payments/:id`. Then act only if the status is still `expired` and `monitoring_gap` isn’t true. Never let a `payment.expired` undo an order already marked paid.
 - Deduplicate on the event `id`, not the payment id: a handler that skips events for a payment it has already seen drops this one.
 - Try it in test mode: simulate `expired`, then `paid`.
@@ -343,6 +352,10 @@ ABA can report an approval that comes after its 3-minute session: in a test on 3
 ## Testing and replaying deliveries
 
 Each endpoint under *Webhooks* has these tools. *Recent deliveries* logs every delivery with its time, attempt number, endpoint and HTTP status, plus the start of your server’s latest answer (up to 1,000 bytes), or why nothing came back. It lists the newest first and pages back through older deliveries.
+
+HTTP 2xx confirms delivery. For `payment.completed`, WooCommerce plugin 0.1.1 also returns a `khqrpay_woocommerce` receipt with `version: 1`, matching `event_id` and `payment_id`, and an `outcome`. Only `order_paid` reports that WooCommerce marked the order paid with this transaction. Older replies leave the order unconfirmed. Other integrations can keep their existing 2xx response.
+
+Store owners can open *Payments → Payment health* to review live payment issues. Check the bank record, delivery log and any private WooCommerce order notes. After fixing a failed delivery, resend it from *Webhooks*. Marking an issue reviewed records your check. It leaves the payment, order, stock and separate administrator review unchanged.
 
 | Action | What it does |
 | --- | --- |
