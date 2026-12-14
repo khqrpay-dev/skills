@@ -351,6 +351,10 @@ ABA can report an approval that comes after its 3-minute session: in a test on 3
 
 ## Testing and replaying deliveries
 
+After saving the signing secret on your server, choose *Check setup* on the endpoint, then *Send test*. Opening the dialog sends nothing. The endpoint card separates sample results from payment events and dates older results. A successful sample shows that the endpoint accepted that request. Check the real payment and order separately.
+
+For HTTP 400, check the validation error. If it mentions the signature, check the endpoint’s own secret against the raw request body. HTTP 405 means the route needs to accept POST. For HTTP 502, check the receiving server and proxy logs at the delivery time. Before resending a failed completion, verify whether the order was already paid.
+
 Each endpoint under *Webhooks* has these tools. *Recent deliveries* logs every delivery with its time, attempt number, endpoint and HTTP status, plus the start of your server’s latest answer (up to 1,000 bytes), or why nothing came back. It lists the newest first and pages back through older deliveries.
 
 HTTP 2xx confirms delivery. For `payment.completed`, WooCommerce plugin 0.1.1 also returns a `khqrpay_woocommerce` receipt with `version: 1`, matching `event_id` and `payment_id`, and an `outcome`. Only `order_paid` reports that WooCommerce marked the order paid with this transaction. Older replies leave the order unconfirmed. Other integrations can keep their existing 2xx response.
