@@ -361,6 +361,10 @@ HTTP 2xx confirms delivery. For `payment.completed`, WooCommerce plugin 0.1.1 al
 
 Store owners can open *Payments → Payment health* to review live payment issues. Check the bank record, delivery log and any private WooCommerce order notes. After fixing a failed delivery, resend it from *Webhooks*. Marking an issue reviewed records your check. It leaves the payment, order, stock and separate administrator review unchanged.
 
+From *Webhooks*, open *Integration checks* and select Test or Live. Check the active key, the latest API checkout, acknowledgements for the latest paid API checkout and the latest tagged WooCommerce order separately. The page reads the newest 100 payments in that mode from the last 30 days. Opening it sends no events.
+
+If a bank check was interrupted, choose *Compare deposits* in Payment health. Load the receiving store’s payments for the Cambodia date, then use the CSV template for incoming credits only. The comparison runs in your browser. Verify any suggestion against the original ABA record and the order before collecting again.
+
 | Action | What it does |
 | --- | --- |
 | **Send test** | Sends the event you pick right away and shows your endpoint’s HTTP answer. The payment is made up (id pay_test_…, reference_id test_order, $1.00, status matching the event), livemode is false and the body has "test": true. Logged, never retried. The log keeps each endpoint’s newest 20; a test endpoint keeps only its newest 100 deliveries, Send tests included |

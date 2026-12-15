@@ -20,6 +20,12 @@ curl https://khqrpay.dev/v1/test/payments/pFQ3xV8aN2rL7kTm9sB4cWd6hJ1yZ0eU/simul
 
 To test a late payment, simulate `expired` and then `paid` (in the dashboard, *Simulate late approval*): you get `payment.completed` with `late: true`. Simulating a status the payment can’t move to, such as `paid` after `failed`, changes nothing.
 
+## Check your first WooCommerce order
+
+1. In KHQRPay, select the staging store and open *Overview → Test a WooCommerce order*. Connect the plugin with a test key and a Test endpoint that receives `payment.completed`.
+2. Place a KHQR order on your staging shop. Refresh the walkthrough, match the order and payment IDs, then open the test payment and choose *Simulate → Paid*.
+3. Refresh again. Check webhook delivery and the plugin’s order confirmation separately. HTTP 2xx confirms receipt only. Verify the same transaction ID and *Processing* or *Completed* in WooCommerce before switching to Live.
+
 ## Try a late WooCommerce payment
 
 1. Place a KHQR order on your [WooCommerce test shop](https://khqrpay.dev/guides/khqr-website-without-plugin#woocommerce). Close the QR tab after it opens so checkout cannot return to the shop while you test the webhook.
