@@ -359,7 +359,9 @@ Each endpoint under *Webhooks* has these tools. *Recent deliveries* logs every d
 
 HTTP 2xx confirms delivery. For `payment.completed`, WooCommerce plugin 0.1.1 also returns a `khqrpay_woocommerce` receipt with `version: 1`, matching `event_id` and `payment_id`, and an `outcome`. Only `order_paid` reports that WooCommerce marked the order paid with this transaction. Older replies leave the order unconfirmed. Other integrations can keep their existing 2xx response.
 
-Store owners can open *Payments → Payment health* to review live payment issues. Check the bank record, delivery log and any private WooCommerce order notes. After fixing a failed delivery, resend it from *Webhooks*. Marking an issue reviewed records your check. It leaves the payment, order, stock and separate administrator review unchanged.
+Store owners can open *Payments → Payment health* to review live payment issues. Check the bank record, delivery log and any private WooCommerce order notes. Before using *Resend* in *Webhooks*, fix the endpoint and confirm that processing the event again is safe. Marking an issue reviewed records your check. It leaves the payment, order, stock and separate administrator review unchanged.
+
+In *Payment health → Compare store orders*, use the selected store’s paid dates in Cambodia time. Paste full payment IDs or choose a UTF-8 CSV with up to 250 rows. For WooCommerce, use `transaction_id,order_id`. Include `amount,currency` together to check the original order total. Leave out customer and bank details. Records stay in this browser tab. Only open paid orders on the current page are compared. Check the order history before shipping or resending a webhook, even when the IDs match.
 
 From *Webhooks*, open *Integration checks* and select Test or Live. Check the active key, the latest API checkout, acknowledgements for the latest paid API checkout and the latest tagged WooCommerce order separately. The page reads the newest 100 payments in that mode from the last 30 days. Opening it sends no events.
 
